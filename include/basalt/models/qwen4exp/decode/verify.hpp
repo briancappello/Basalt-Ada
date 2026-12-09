@@ -198,11 +198,13 @@ public:
     /// clears it.  Applies to this verifier's own sampling only: the drafter never sees it.  Call before set_sampling;
     /// copied to the final stage's device only when it changed.
     bool set_logit_bias(const std::vector<float>& bias, std::string& err);
-    /// Draws row `t` of the window just run again, with `bias` (one float per vocabulary entry, -inf bans) in place of
-    /// the request's logit_bias; the penalties, the filters and the position's draw are the window's own. `pos0` is the
-    /// window's first position; a batch window's row ignores it and draws with its own slot's sampling and position.
-    /// The token is in `token`; the window's other rows are untouched.
-    bool resample_row(int t, int64_t pos0, const std::vector<float>& bias, int32_t& token, std::string& err);
+    /// Draws row `t` of the window just run again under optional packed allow bitmask `allow_mask` (`n_words` uint32_t
+    /// words; bit 0 bans) and optional per-token `bias` (`n_vocab` floats, overriding the request's logit_bias for this
+    /// draw when non-null), keeping penalties, filters and position draw. `pos0` is the window's first position; a
+    /// batch window's row ignores it and draws with its own slot's sampling and position. The token is in `token`; the
+    /// window's other rows are untouched.
+    bool resample_row(int t, int64_t pos0, const uint32_t* allow_mask, size_t n_words, const float* bias,
+                      int32_t& token, std::string& err);
 
     /// The penalty histories for `sampling_.penalty_last_n`: ONE ROW PER WINDOW ROW, T rows of `history_len` int32
     /// slots at that stride (`basalt::kernels::penalty_rows` builds them), most recent token LAST, unused front slots
@@ -530,6 +532,7 @@ private:
     std::vector<float> logit_bias_host_;
     float* logit_bias_device_ = nullptr;
     float* row_bias_device_ = nullptr;   ///< resample_row's bias
+    uint32_t* row_mask_device_ = nullptr; ///< resample_row's allow bitmask
     float* lp_buf_ = nullptr;            ///< row_logprobs: its scratch, kLogprobStride floats a row, then the picks
     size_t lp_cap_ = 0;                  ///< its rows
     int device_ = -1;                    ///< the device `init` ran on: run/commit switch to it (layer split)
@@ -685,6 +688,7 @@ private:
     float *qidx_ = nullptr, *scores_ = nullptr, *attn_ = nullptr, *attn32_ = nullptr, *attn_scratch_ = nullptr;
     float* tail_snap_ = nullptr;                              // per QSA layer
     int32_t* sel_ = nullptr;
+    uint8_t* topk_part_ = nullptr;
     float *logits_ = nullptr, *w_ = nullptr, *shared_ = nullptr, *parts_ = nullptr, *hit_out_ = nullptr;
     int32_t *ids_ = nullptr, *hit_slot_ = nullptr, *hit_dst_ = nullptr, *hit_count_ = nullptr;
     int32_t* plan_ = nullptr;                                     // device copy of the plan block
@@ -758,6 +762,7 @@ private:
     float *ple_key_ = nullptr, *ple_val_ = nullptr;   // the PLE key / value projections: T * HC * N, T * N
     void* ple_q8_ = nullptr;     // a native PLE key's q8_1 rows: native_q8_1_bytes(N, T)
     int64_t cap_ = 0, max_blocks_ = 0, attn_scratch_floats_ = 0;
+    uint64_t topk_part_bytes_ = 0;
 };
 
 /// The loaded hc8 table (model_file.hpp) has a copy of `name` of this shape.
